@@ -1,0 +1,193 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Reusable Hardened Primitives ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isVerifiedOwner(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    // --- Validation Blueprints (Anti-Update-Gap) ---
+    function isValidLeaderboardEntry(data, uid) {
+      return data.keys().hasAll([
+          'uid',
+          'displayName',
+          'photoURL',
+          'totalPlays',
+          'lastTrackTitle',
+          'lastTrackArtist',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'photoURL',
+          'totalPlays',
+          'lastTrackTitle',
+          'lastTrackArtist',
+          'isPublic',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 60
+        && data.photoURL is string
+        && data.photoURL.size() <= 500
+        && data.totalPlays is int
+        && data.totalPlays >= 0
+        && data.totalPlays <= 1000000
+        && data.lastTrackTitle is string
+        && data.lastTrackTitle.size() <= 160
+        && data.lastTrackArtist is string
+        && data.lastTrackArtist.size() <= 120
+        && data.isPublic is bool
+        && data.isPublic == true
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateProfile(data, uid) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && data.email is string
+        && data.email.size() <= 180
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 60
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidListenEvent(data, uid) {
+      return data.keys().hasAll(['uid', 'trackId', 'trackTitle', 'trackArtist', 'source', 'playedAt'])
+        && data.keys().hasOnly(['uid', 'trackId', 'trackTitle', 'trackArtist', 'source', 'playedAt'])
+        && isValidId(data.uid)
+        && data.uid == uid
+        && data.uid == request.auth.uid
+        && data.trackId is string
+        && data.trackId.size() >= 1
+        && data.trackId.size() <= 128
+        && data.trackTitle is string
+        && data.trackTitle.size() >= 1
+        && data.trackTitle.size() <= 160
+        && data.trackArtist is string
+        && data.trackArtist.size() >= 1
+        && data.trackArtist.size() <= 120
+        && data.source is string
+        && data.source in ['youtube', 'local']
+        && data.playedAt is timestamp
+        && data.playedAt == request.time;
+    }
+
+    // --- Collection 1: Public Top Listeners Leaderboard (Zero PII) ---
+    match /leaderboard/{uid} {
+      allow get: if isValidId(uid) && (resource == null ? isOwner(uid) : existing().isPublic == true);
+      allow list: if existing().isPublic == true;
+
+      allow create: if isVerifiedOwner(uid)
+        && isValidId(uid)
+        && isValidLeaderboardEntry(incoming(), uid)
+        && incoming().totalPlays == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(uid)
+        && isValidId(uid)
+        && isValidLeaderboardEntry(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action: RecordListen (strict +1 play increment)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['totalPlays', 'lastTrackTitle', 'lastTrackArtist', 'updatedAt'])
+            && incoming().totalPlays == existing().totalPlays + 1
+          )
+          ||
+          // Action: UpdateProfile (display name / avatar only)
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt'])
+            && incoming().totalPlays == existing().totalPlays
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // --- Collection 2: Private User Profile (Strict Owner-Only PII Isolation) ---
+    match /users/{uid}/private/profile {
+      allow get: if isOwner(uid) && isValidId(uid);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(uid)
+        && isValidId(uid)
+        && isValidPrivateProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(uid)
+        && isValidId(uid)
+        && isValidPrivateProfile(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // --- Collection 3: Per-User Listening Events (Master Gate + Atomic Leaderboard Increment) ---
+    match /users/{uid}/listenEvents/{eventId} {
+      allow get: if isOwner(uid) && isValidId(uid) && isValidId(eventId);
+      allow list: if isOwner(uid) && existing().uid == request.auth.uid;
+
+      allow create: if isVerifiedOwner(uid)
+        && isValidId(uid)
+        && isValidId(eventId)
+        && isValidListenEvent(incoming(), uid)
+        && exists(/databases/$(database)/documents/leaderboard/$(uid))
+        && getAfter(/databases/$(database)/documents/leaderboard/$(uid)).data.totalPlays
+            == get(/databases/$(database)/documents/leaderboard/$(uid)).data.totalPlays + 1;
+
+      allow update: if false;
+      allow delete: if false;
+    }
+  }
+}

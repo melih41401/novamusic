@@ -1,7 +1,8 @@
-import {Download, Heart, ListMusic, ListPlus, Play, Search} from 'lucide-react';
+import {Download, Heart, ListMusic, ListPlus, Play, Search, Trophy} from 'lucide-react';
 import {useState} from 'react';
 import {HERO_STAGE_IMAGE} from '../data/catalog';
 import {COPY} from '../data/i18n';
+import {LeaderboardEntry} from '../lib/leaderboardService';
 import {Playlist, Track} from '../types';
 import {TrackArtwork} from './TrackArtwork';
 
@@ -14,6 +15,7 @@ interface HomeViewProps {
   favorites: Track[];
   playlists: Playlist[];
   favoriteIds: Set<string>;
+  topListeners: LeaderboardEntry[];
   resolveTrack: (id: string) => Track | undefined;
   onPlayTrack: (track: Track, queue: Track[]) => void;
   onToggleFavorite: (track: Track) => void;
@@ -22,6 +24,7 @@ interface HomeViewProps {
   onOpenLibraryPlaylist: (playlistId: string) => void;
   directApkUrl: string;
   onOpenApkSettings: () => void;
+  onOpenTopList: () => void;
 }
 
 export function HomeView({
@@ -33,6 +36,7 @@ export function HomeView({
   favorites,
   playlists,
   favoriteIds,
+  topListeners,
   resolveTrack,
   onPlayTrack,
   onToggleFavorite,
@@ -41,6 +45,7 @@ export function HomeView({
   onOpenLibraryPlaylist,
   directApkUrl,
   onOpenApkSettings,
+  onOpenTopList,
 }: HomeViewProps) {
   const t = COPY[language];
   const [query, setQuery] = useState('');
@@ -128,6 +133,61 @@ export function HomeView({
             )}
           </div>
         </div>
+      </section>
+
+      {/* Top Listeners Preview Strip */}
+      <section className="rounded-2xl p-5 bg-white dark:bg-[#121216] border border-zinc-200 dark:border-zinc-800/80 space-y-4">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5">
+            <Trophy className="w-5 h-5 text-blue-500 shrink-0" />
+            <h2 className="font-display text-lg font-semibold text-zinc-950 dark:text-white tracking-tight">
+              {language === 'tr' ? 'Top Dinleyiciler' : 'Top Listeners'}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenTopList}
+            className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap"
+          >
+            {language === 'tr' ? 'Tüm Top List' : 'View Full Top List'}
+          </button>
+        </div>
+
+        {topListeners.length === 0 ? (
+          <p className="text-xs text-zinc-500 dark:text-zinc-400">
+            {language === 'tr'
+              ? 'Google hesabınla giriş yap ve dinlediğin şarkılarla canlı sıralamada 1. sıraya yerleş.'
+              : 'Sign in with Google and climb the live listening leaderboard.'}
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {topListeners.slice(0, 3).map((entry, idx) => (
+              <button
+                key={entry.uid}
+                type="button"
+                onClick={onOpenTopList}
+                className="flex items-center justify-between gap-3 p-3 rounded-xl bg-zinc-50 dark:bg-zinc-900/70 border border-zinc-200/80 dark:border-zinc-800/70 hover:border-blue-500/50 text-left transition-colors"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="font-mono-num text-xs font-semibold text-blue-600 dark:text-blue-400 shrink-0">
+                    #{idx + 1}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-sm font-medium text-zinc-950 dark:text-white truncate">
+                      {entry.displayName}
+                    </div>
+                    <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                      {entry.lastTrackTitle || (language === 'tr' ? 'Aktif dinleyici' : 'Active listener')}
+                    </div>
+                  </div>
+                </div>
+                <span className="font-mono-num text-sm font-bold text-zinc-950 dark:text-white shrink-0">
+                  {entry.totalPlays}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Recently Played */}

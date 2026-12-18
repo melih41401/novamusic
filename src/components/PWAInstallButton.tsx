@@ -120,18 +120,37 @@ export function PWAInstallButton({language, compact = false}: PWAInstallButtonPr
   );
 }
 
-export function OfflineIndicator({language}: {language: 'tr' | 'en'}) {
+export function OfflineIndicator({
+  language,
+  localTrackCount = 0,
+  onOpenLibrary,
+}: {
+  language: 'tr' | 'en';
+  localTrackCount?: number;
+  onOpenLibrary?: () => void;
+}) {
   const isOnline = useOnlineStatus();
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-20 md:bottom-5 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-medium text-white shadow-lg">
-      <WifiOff className="w-3.5 h-3.5 shrink-0" />
-      <span>
-        {language === 'tr'
-          ? 'Çevrimdışı Mod — Yerel müziklerin ve önbellek aktif'
-          : 'Offline Mode — Local tracks and cache available'}
-      </span>
+    <div className="fixed bottom-20 md:bottom-5 left-4 right-4 sm:right-auto z-50 flex items-center justify-between gap-3 rounded-xl bg-amber-600 px-3.5 py-2.5 text-xs font-medium text-white shadow-lg">
+      <div className="flex items-center gap-2 min-w-0">
+        <WifiOff className="w-3.5 h-3.5 shrink-0" />
+        <span className="truncate">
+          {language === 'tr'
+            ? `Çevrimdışı Mod · ${localTrackCount} yerel şarkı hazır`
+            : `Offline Mode · ${localTrackCount} local tracks ready`}
+        </span>
+      </div>
+      {onOpenLibrary && (
+        <button
+          type="button"
+          onClick={onOpenLibrary}
+          className="px-2.5 py-1 rounded-lg bg-black/25 hover:bg-black/35 text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
+        >
+          {language === 'tr' ? 'Çevrimdışı Çal' : 'Play Offline'}
+        </button>
+      )}
     </div>
   );
 }

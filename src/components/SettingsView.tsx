@@ -1,13 +1,17 @@
+import {User} from 'firebase/auth';
 import {
   Check,
   Code2,
   Download,
   ExternalLink,
+  LogIn,
+  LogOut,
   Moon,
   ShieldCheck,
   Smartphone,
   Sun,
   Trash2,
+  User as UserIcon,
 } from 'lucide-react';
 import {useState} from 'react';
 import {COPY} from '../data/i18n';
@@ -19,6 +23,10 @@ interface SettingsViewProps {
   settings: AppSettings;
   localTrackCount: number;
   serverGithubRepo: string;
+  user: User | null;
+  myTotalPlays: number;
+  onSignIn: () => Promise<void>;
+  onSignOut: () => Promise<void>;
   onUpdateSettings: (next: AppSettings) => void;
   onClearCache: () => void;
   onOpenAndroidInspector: () => void;
@@ -43,6 +51,10 @@ export function SettingsView({
   settings,
   localTrackCount,
   serverGithubRepo,
+  user,
+  myTotalPlays,
+  onSignIn,
+  onSignOut,
   onUpdateSettings,
   onClearCache,
   onOpenAndroidInspector,
@@ -66,6 +78,60 @@ export function SettingsView({
       <h1 className="font-display text-2xl md:text-3xl font-bold text-zinc-950 dark:text-white tracking-tight">
         {t.settings.title}
       </h1>
+
+      {/* User Account Card */}
+      <section className="rounded-2xl p-6 bg-white dark:bg-[#121216] border border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-4 min-w-0">
+          {user?.photoURL ? (
+            <img
+              src={user.photoURL}
+              alt={user.displayName || 'Profil'}
+              referrerPolicy="no-referrer"
+              className="w-12 h-12 rounded-full object-cover bg-zinc-200 dark:bg-zinc-800 shrink-0"
+            />
+          ) : (
+            <div className="w-12 h-12 rounded-full bg-zinc-100 dark:bg-zinc-900 text-zinc-500 flex items-center justify-center shrink-0">
+              <UserIcon className="w-5 h-5" />
+            </div>
+          )}
+          <div className="min-w-0">
+            <div className="font-display text-base font-semibold text-zinc-950 dark:text-white truncate">
+              {user
+                ? user.displayName || user.email
+                : settings.language === 'tr'
+                  ? 'NOVA MUSIC Hesabı'
+                  : 'NOVA MUSIC Account'}
+            </div>
+            <div className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5 truncate">
+              {user
+                ? `${user.email} · ${myTotalPlays} ${settings.language === 'tr' ? 'dinleme' : 'plays'}`
+                : settings.language === 'tr'
+                  ? 'Top Dinleyiciler listesine katılmak için Google hesabınla giriş yap.'
+                  : 'Sign in with Google to join the Top Listeners leaderboard.'}
+            </div>
+          </div>
+        </div>
+
+        {user ? (
+          <button
+            type="button"
+            onClick={() => void onSignOut()}
+            className="h-10 px-4 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-xs font-medium text-zinc-800 dark:text-zinc-200 hover:bg-zinc-200 dark:hover:bg-zinc-800 inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            {settings.language === 'tr' ? 'Çıkış Yap' : 'Sign Out'}
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void onSignIn()}
+            className="h-10 px-5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <LogIn className="w-4 h-4" />
+            {settings.language === 'tr' ? 'Google ile Giriş Yap' : 'Sign In with Google'}
+          </button>
+        )}
+      </section>
 
       {/* Direct Android APK & Instant Home Screen Install Hub */}
       <section className="rounded-2xl p-6 bg-white dark:bg-[#121216] border border-zinc-200 dark:border-zinc-800 space-y-5">

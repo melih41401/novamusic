@@ -35,11 +35,67 @@ function openAudioDb(): Promise<IDBDatabase> {
   });
 }
 
-export async function saveLocalAudioBlob(key: string, blob: Blob): Promise<void> {
+interface StoredAudioRecord {
+  buffer: ArrayBuffer;
+  mimeType: string;
+  fileName?: string;
+  size: number;
+}
+
+function guessMimeType(fileName?: string, fallback?: string): string {
+  if (fallback && fallback.startsWith('audio/')) return fallback;
+  const ext = (fileName || '').split('.').pop()?.toLowerCase();
+  switch (ext) {
+    case 'mp3':
+      return 'audio/mpeg';
+    case 'flac':
+      return 'audio/flac';
+    case 'wav':
+      return 'audio/wav';
+    case 'aac':
+      return 'audio/aac';
+    case 'm4a':
+      return 'audio/mp4';
+    case 'ogg':
+    case 'opus':
+      return 'audio/ogg';
+    case 'webm':
+      return 'audio/webm';
+    default:
+      return 'audio/mpeg';
+  }
+}
+
+export async function requestPersistentStorage(): Promise<boolean> {
+  try {
+    if (navigator.storage && typeof navigator.storage.persist === 'function') {
+      const already = await navigator.storage.persisted();
+      if (already) return true;
+      return await navigator.storage.persist();
+    }
+  } catch {
+    // Ignore on browsers without StorageManager persist API
+  }
+  return false;
+}
+
+export async function saveLocalAudioBlob(key: string, fileOrBlob: Blob): Promise<void> {
+  // Read raw bytes immediately so Android Chrome content:// File handles never expire offline
+  const buffer = await fileOrBlob.arrayBuffer();
+  const fileName = 'name' in fileOrBlob ? String((fileOrBlob as File).name || '') : '';
+  const record: StoredAudioRecord = {
+    buffer,
+    mimeType: guessMimeType(fileName, fileOrBlob.type),
+    fileName,
+    size: buffer.byteLength,
+  };
+
+  void requestPersistentStorage();
+
   const db = await openAudioDb();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(AUDIO_STORE, 'readwrite');
-    tx.objectStore(AUDIO_STORE).put(blob, key);
+    tx.objectStore(AUDIO_STORE).put(record, key);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
@@ -50,7 +106,22 @@ export async function getLocalAudioBlob(key: string): Promise<Blob | null> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(AUDIO_STORE, 'readonly');
     const req = tx.objectStore(AUDIO_STORE).get(key);
-    req.onsuccess = () => resolve((req.result as Blob) || null);
+    req.onsuccess = () => {
+      const result = req.result as StoredAudioRecord | Blob | undefined;
+      if (!result) {
+        resolve(null);
+        return;
+      }
+      if (result instanceof Blob) {
+        resolve(result);
+        return;
+      }
+      if (result.buffer instanceof ArrayBuffer) {
+        resolve(new Blob([result.buffer], {type: result.mimeType || 'audio/mpeg'}));
+        return;
+      }
+      resolve(null);
+    };
     req.onerror = () => reject(req.error);
   });
 }

@@ -32,6 +32,7 @@ class PlayerController(
     private val scope: CoroutineScope
 ) {
     private var controller: MediaController? = null
+    private var pendingPlay: Pair<List<TrackEntity>, Int>? = null
 
     private val _state = MutableStateFlow(LocalPlaybackState())
     val state: StateFlow<LocalPlaybackState> = _state.asStateFlow()
@@ -42,6 +43,11 @@ class PlayerController(
             val token = SessionToken(context, ComponentName(context, NovaPlaybackService::class.java))
             val mediaController = MediaController.Builder(context, token).buildAsync().await()
             controller = mediaController
+
+            pendingPlay?.let { (tracks, startIndex) ->
+                pendingPlay = null
+                playLocalQueue(tracks, startIndex)
+            }
 
             mediaController.addListener(object : Player.Listener {
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -80,7 +86,12 @@ class PlayerController(
     }
 
     fun playLocalQueue(tracks: List<TrackEntity>, startIndex: Int) {
-        val c = controller ?: return
+        val c = controller
+        if (c == null) {
+            pendingPlay = tracks to startIndex
+            connect()
+            return
+        }
         val mediaItems = tracks.map { track ->
             MediaItem.Builder()
                 .setMediaId(track.id)

@@ -16,6 +16,7 @@ import com.novamusic.app.data.remote.IsoDurationParser
 import com.novamusic.app.data.remote.YouTubeApiService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class MusicRepository(
     private val context: Context,
@@ -108,13 +109,30 @@ class MusicRepository(
             )
         }
 
+        val rawFileName = queryFileName(uri) ?: "Yerel Ses Dosyası.mp3"
+        val safeExt = rawFileName.substringAfterLast('.', "mp3")
+            .lowercase()
+            .replace(Regex("[^a-z0-9]"), "")
+            .ifBlank { "mp3" }
+        val trackId = "local_${uri.toString().hashCode().toUInt()}"
+
+        // Copy into app-private offline storage so offline playback survives reboots and OEM URI expiry
+        val offlineDir = File(context.filesDir, "offline_audio").apply { mkdirs() }
+        val offlineFile = File(offlineDir, "$trackId.$safeExt")
+        val resolvedUri: Uri = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                offlineFile.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (offlineFile.exists() && offlineFile.length() > 0L) Uri.fromFile(offlineFile) else uri
+        }.getOrDefault(uri)
+
         val retriever = MediaMetadataRetriever()
-        var title = queryFileName(uri) ?: "Yerel Ses Dosyası"
+        var title = rawFileName
         var artist = "Bilinmeyen Sanatçı"
         var durationMs = 0L
 
         try {
-            retriever.setDataSource(context, uri)
+            retriever.setDataSource(context, resolvedUri)
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.takeIf { it.isNotBlank() }?.let {
                 title = it
             }
@@ -122,13 +140,15 @@ class MusicRepository(
                 artist = it
             }
             durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+        } catch (_: Throwable) {
+            // Keep filename fallback if metadata tags are absent
         } finally {
             retriever.release()
         }
 
-        val extension = title.substringAfterLast('.', "AUDIO").uppercase()
+        val extension = safeExt.uppercase()
         val track = TrackEntity(
-            id = "local_${uri.toString().hashCode()}",
+            id = trackId,
             title = title.substringBeforeLast('.'),
             artist = artist,
             thumbnailUrl = "",
@@ -136,7 +156,7 @@ class MusicRepository(
             durationMs = durationMs,
             source = TrackSource.LOCAL.name,
             contentType = "Yerel $extension",
-            uriOrVideoId = uri.toString(),
+            uriOrVideoId = resolvedUri.toString(),
             isFavorite = false
         )
         dao.upsertTrack(track)

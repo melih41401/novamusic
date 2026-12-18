@@ -13,6 +13,7 @@ import {
   SkipForward,
   Volume2,
   VolumeX,
+  WifiOff,
 } from 'lucide-react';
 import {useState} from 'react';
 import {formatDuration} from '../lib/localDb';
@@ -31,6 +32,9 @@ interface NowPlayingModalProps {
   shuffle: boolean;
   repeatMode: RepeatMode;
   isFavorite: boolean;
+  isOnline: boolean;
+  localTrackCount: number;
+  playbackError: string | null;
   onClose: () => void;
   onTogglePlay: () => void;
   onSeek: (sec: number) => void;
@@ -43,6 +47,7 @@ interface NowPlayingModalProps {
   onOpenPlaylistPicker: (track: Track) => void;
   onSelectFromQueue: (track: Track) => void;
   onYouTubePlayState: (playing: boolean) => void;
+  onOpenLocalLibrary: () => void;
   labels: {
     nowPlaying: string;
     queue: string;
@@ -67,6 +72,9 @@ export function NowPlayingModal({
   shuffle,
   repeatMode,
   isFavorite,
+  isOnline,
+  localTrackCount,
+  playbackError,
   onClose,
   onTogglePlay,
   onSeek,
@@ -79,6 +87,7 @@ export function NowPlayingModal({
   onOpenPlaylistPicker,
   onSelectFromQueue,
   onYouTubePlayState,
+  onOpenLocalLibrary,
   labels,
 }: NowPlayingModalProps) {
   const [showQueue, setShowQueue] = useState(false);
@@ -130,16 +139,54 @@ export function NowPlayingModal({
         <div className="space-y-6">
           {/* Visual / Official Player Stage */}
           {track.source === 'youtube' && track.videoId ? (
-            <YouTubeOfficialPlayer
-              videoId={track.videoId}
-              onEnded={onNext}
-              onPlayStateChange={onYouTubePlayState}
-              errorFallbackText={labels.errorFallback}
-              openOnYouTubeLabel={labels.openOnYouTube}
-            />
+            isOnline ? (
+              <YouTubeOfficialPlayer
+                videoId={track.videoId}
+                onEnded={onNext}
+                onPlayStateChange={onYouTubePlayState}
+                errorFallbackText={labels.errorFallback}
+                openOnYouTubeLabel={labels.openOnYouTube}
+              />
+            ) : (
+              <div className="w-full aspect-video rounded-3xl bg-zinc-900 border border-zinc-800 p-6 flex flex-col items-center justify-center text-center gap-4">
+                <WifiOff className="w-10 h-10 text-amber-400" />
+                <div className="space-y-1.5 max-w-md">
+                  <div className="font-display text-base font-semibold text-white">
+                    İnternet Bağlantısı Yok
+                  </div>
+                  <p className="text-xs text-zinc-400 leading-relaxed">
+                    YouTube içerikleri YouTube kullanım şartları gereği yalnızca çevrimiçi oynatılabilir.
+                    İnternetsiz dinlemek için cihazınıza eklediğiniz yerel müzikleri çalabilirsiniz.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenLocalLibrary();
+                  }}
+                  className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition-colors"
+                >
+                  Çevrimdışı Kütüphaneye Git ({localTrackCount})
+                </button>
+              </div>
+            )
           ) : (
             <div className="w-full max-w-md mx-auto aspect-square rounded-3xl overflow-hidden border border-zinc-200 dark:border-zinc-800 shadow-2xl">
               <TrackArtwork src={track.thumbnail} alt={track.title} size="lg" className="w-full h-full" />
+            </div>
+          )}
+
+          {isLocal && playbackError && (
+            <div className="rounded-xl p-3.5 bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
+              <p className="text-xs text-amber-700 dark:text-amber-300">{playbackError}</p>
+              <button
+                type="button"
+                onClick={onTogglePlay}
+                className="px-3 py-1.5 rounded-lg bg-blue-600 text-white text-xs font-medium shrink-0"
+              >
+                Oynat
+              </button>
             </div>
           )}
 

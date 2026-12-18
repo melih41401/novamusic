@@ -1,14 +1,17 @@
+import {onAuthStateChanged, User} from 'firebase/auth';
 import {
   Compass,
   Download,
   Heart,
   Home,
   Library,
+  LogIn,
   Pause,
   Play,
   Settings,
   SkipBack,
   SkipForward,
+  Trophy,
 } from 'lucide-react';
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {AndroidProjectInspectorModal} from './components/AndroidProjectInspectorModal';
@@ -21,9 +24,21 @@ import {NowPlayingModal} from './components/NowPlayingModal';
 import {PlaylistPickerModal} from './components/PlaylistPickerModal';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
 import {SettingsView} from './components/SettingsView';
+import {TopListenersView} from './components/TopListenersView';
 import {TrackArtwork} from './components/TrackArtwork';
 import {CURATED_YOUTUBE_CATALOG} from './data/catalog';
 import {COPY} from './data/i18n';
+import {useOnlineStatus} from './hooks/usePWAInstall';
+import {auth, signInWithGoogle, signOutAccount} from './lib/firebase';
+import {
+  ensureUserAccountDocs,
+  LeaderboardEntry,
+  recordCloudListen,
+  subscribeMyListenEvents,
+  subscribeTopListeners,
+  updateListenerDisplayName,
+  UserListenEvent,
+} from './lib/leaderboardService';
 import {
   deleteLocalAudioBlob,
   formatDuration,
@@ -84,9 +99,19 @@ export default function App() {
   const [volume, setVolume] = useState(0.85);
   const [shuffle, setShuffle] = useState(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>('off');
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
 
+  // Account & Top Listeners leaderboard state
+  const [user, setUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [leaderboard, setLeaderboard] = useState<LeaderboardEntry[]>([]);
+  const [myListenEvents, setMyListenEvents] = useState<UserListenEvent[]>([]);
+
+  const isOnline = useOnlineStatus();
   const audioRef = useRef<HTMLAudioElement | null>(null);
-  const activeObjectUrlRef = useRef<string | null>(null);
+  const blobUrlCacheRef = useRef<Map<string, string>>(new Map());
+  const lastRecordedListenRef = useRef<{trackId: string; at: number} | null>(null);
 
   const t = COPY[settings.language];
 
@@ -100,6 +125,80 @@ export default function App() {
     }
     localStore.saveSettings(settings);
   }, [settings]);
+
+  // Firebase Auth listener
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (nextUser) {
+        setAuthError(null);
+        void ensureUserAccountDocs(nextUser).catch(() => {
+          // Handled safely without interrupting playback
+        });
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Live public Top Listeners subscription
+  useEffect(() => {
+    if (!authReady) return;
+    const unsubscribe = subscribeTopListeners(
+      (entries) => setLeaderboard(entries),
+      () => {
+        // Keep current leaderboard state cleanly on transient network hiccups
+      },
+    );
+    return unsubscribe;
+  }, [authReady]);
+
+  // Personal cloud listening history subscription for verified signed-in user
+  useEffect(() => {
+    if (!authReady || !user?.uid || !user.emailVerified) {
+      setMyListenEvents([]);
+      return;
+    }
+    const unsubscribe = subscribeMyListenEvents(user.uid, (events) => {
+      setMyListenEvents(events);
+    });
+    return unsubscribe;
+  }, [authReady, user?.uid, user?.emailVerified]);
+
+  const handleSignIn = useCallback(async () => {
+    setAuthError(null);
+    try {
+      const credential = await signInWithGoogle();
+      await ensureUserAccountDocs(credential.user);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (!msg.includes('popup-closed-by-user') && !msg.includes('cancelled-popup-request')) {
+        setAuthError(
+          settings.language === 'tr'
+            ? 'Google ile giriş tamamlanamadı. Açılır pencere engelleyicisini kontrol edip tekrar deneyin.'
+            : 'Google sign-in could not be completed. Please check your popup blocker and try again.',
+        );
+      }
+    }
+  }, [settings.language]);
+
+  const handleSignOut = useCallback(async () => {
+    setAuthError(null);
+    await signOutAccount();
+  }, []);
+
+  const handleUpdateDisplayName = useCallback(
+    async (name: string) => {
+      if (!user) return;
+      await updateListenerDisplayName(user, name);
+    },
+    [user],
+  );
+
+  const myTotalPlays = useMemo(() => {
+    if (!user) return 0;
+    return leaderboard.find((entry) => entry.uid === user.uid)?.totalPlays ?? 0;
+  }, [leaderboard, user]);
 
   // Check server health & optional live YouTube trending
   useEffect(() => {
@@ -161,6 +260,39 @@ export default function App() {
     [savedTrackMap],
   );
 
+  // Pre-warm IndexedDB local audio blobs into object URLs so mobile browsers can start
+  // playback synchronously inside the user's tap gesture (even completely offline).
+  useEffect(() => {
+    let cancelled = false;
+    const warm = async () => {
+      for (const tr of localTracks) {
+        const key = tr.localFileKey;
+        if (!key || blobUrlCacheRef.current.has(key)) continue;
+        try {
+          const blob = await getLocalAudioBlob(key);
+          if (!cancelled && blob && !blobUrlCacheRef.current.has(key)) {
+            blobUrlCacheRef.current.set(key, URL.createObjectURL(blob));
+          }
+        } catch {
+          // Ignore individual unreadable entries
+        }
+      }
+    };
+    void warm();
+    return () => {
+      cancelled = true;
+    };
+  }, [localTracks]);
+
+  // Revoke cached blob URLs on unmount
+  useEffect(() => {
+    const cache = blobUrlCacheRef.current;
+    return () => {
+      cache.forEach((url) => URL.revokeObjectURL(url));
+      cache.clear();
+    };
+  }, []);
+
   const trendingTracks = liveTrending.length > 0 ? liveTrending : CURATED_YOUTUBE_CATALOG.slice(0, 6);
   const popularTracks = CURATED_YOUTUBE_CATALOG.slice(3, 10);
   const discoveredTracks = CURATED_YOUTUBE_CATALOG.slice(10, 16);
@@ -196,37 +328,88 @@ export default function App() {
       recordRecent(track);
       setCurrentTrack(track);
       setQueue(newQueue.length > 0 ? newQueue : [track]);
+      setPlaybackError(null);
+
+      if (user && isOnline) {
+        const now = Date.now();
+        const prev = lastRecordedListenRef.current;
+        if (!prev || prev.trackId !== track.id || now - prev.at > 8000) {
+          lastRecordedListenRef.current = {trackId: track.id, at: now};
+          void recordCloudListen(user, track).catch(() => {
+            // Do not interrupt playback if offline
+          });
+        }
+      }
 
       if (track.source === 'youtube') {
         // Pause local audio before switching to official YouTube player
         if (audioRef.current) {
           audioRef.current.pause();
         }
-        setIsPlaying(true);
+        setIsPlaying(isOnline);
         setPlayerModalOpen(true);
         return;
       }
 
-      // Local audio playback via IndexedDB Blob + HTML5 Audio + Media Session API
-      if (track.localFileKey && audioRef.current) {
-        const blob = await getLocalAudioBlob(track.localFileKey);
-        if (!blob) return;
-        if (activeObjectUrlRef.current) {
-          URL.revokeObjectURL(activeObjectUrlRef.current);
+      // Local offline audio playback via pre-warmed IndexedDB Blob URL + HTML5 Audio
+      setPlayerModalOpen(true);
+      const audio = audioRef.current;
+      const key = track.localFileKey;
+      if (!key || !audio) return;
+
+      const startAudioUrl = async (objectUrl: string) => {
+        if (audio.src !== objectUrl) {
+          audio.src = objectUrl;
+          audio.load();
         }
-        const objectUrl = URL.createObjectURL(blob);
-        activeObjectUrlRef.current = objectUrl;
-        audioRef.current.src = objectUrl;
-        audioRef.current.volume = volume;
+        audio.currentTime = 0;
+        audio.volume = volume;
         try {
-          await audioRef.current.play();
+          await audio.play();
           setIsPlaying(true);
+          setPlaybackError(null);
         } catch {
           setIsPlaying(false);
+          setPlaybackError(
+            settings.language === 'tr'
+              ? 'Tarayıcı otomatik başlatmayı duraklattı. Çevrimdışı çalmayı başlatmak için Oynat butonuna dokunun.'
+              : 'Browser paused autoplay. Tap Play to start offline playback.',
+          );
         }
+      };
+
+      // Fast synchronous path: preserves mobile user tap gesture!
+      const cachedUrl = blobUrlCacheRef.current.get(key);
+      if (cachedUrl) {
+        await startAudioUrl(cachedUrl);
+        return;
+      }
+
+      // Fallback path if not yet warmed in cache
+      try {
+        const blob = await getLocalAudioBlob(key);
+        if (!blob) {
+          setIsPlaying(false);
+          setPlaybackError(
+            settings.language === 'tr'
+              ? 'Bu yerel ses dosyası cihaz önbelleğinde bulunamadı. Lütfen Kitaplık sekmesinden yeniden ekleyin.'
+              : 'This local audio file was not found in offline storage. Please re-import it in Library.',
+          );
+          return;
+        }
+        const objectUrl = URL.createObjectURL(blob);
+        blobUrlCacheRef.current.set(key, objectUrl);
+        await startAudioUrl(objectUrl);
+      } catch {
+        setIsPlaying(false);
+        setPlaybackError(
+          settings.language === 'tr'
+            ? 'Ses dosyası çevrimdışı depolamadan okunamadı. Dosyayı tekrar eklemeyi deneyin.'
+            : 'Could not read audio file from offline storage. Try importing it again.',
+        );
       }
     },
-    [recordRecent, volume],
+    [isOnline, recordRecent, settings.language, user, volume],
   );
 
   const handleNext = useCallback(() => {
@@ -272,13 +455,32 @@ export default function App() {
     }
     const audio = audioRef.current;
     if (!audio) return;
+    if (!audio.src && currentTrack.localFileKey) {
+      const cachedUrl = blobUrlCacheRef.current.get(currentTrack.localFileKey);
+      if (cachedUrl) {
+        audio.src = cachedUrl;
+        audio.load();
+      } else {
+        void playTrack(currentTrack, queue);
+        return;
+      }
+    }
     if (audio.paused) {
-      void audio.play().then(() => setIsPlaying(true));
+      audio.volume = volume;
+      void audio
+        .play()
+        .then(() => {
+          setIsPlaying(true);
+          setPlaybackError(null);
+        })
+        .catch(() => {
+          setIsPlaying(false);
+        });
     } else {
       audio.pause();
       setIsPlaying(false);
     }
-  }, [currentTrack]);
+  }, [currentTrack, playTrack, queue, volume]);
 
   // Wire Browser Media Session API for local audio lock-screen / headset / Bluetooth controls
   useEffect(() => {
@@ -290,16 +492,36 @@ export default function App() {
     ) {
       return;
     }
+    const origin = window.location.origin;
     navigator.mediaSession.metadata = new MediaMetadata({
       title: currentTrack.title,
       artist: currentTrack.artist,
       album: 'NOVA MUSIC',
+      artwork: [
+        {src: `${origin}/pwa-192x192.png`, sizes: '192x192', type: 'image/png'},
+        {src: `${origin}/pwa-512x512.png`, sizes: '512x512', type: 'image/png'},
+      ],
     });
     navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
     navigator.mediaSession.setActionHandler('play', handleTogglePlay);
     navigator.mediaSession.setActionHandler('pause', handleTogglePlay);
     navigator.mediaSession.setActionHandler('previoustrack', handlePrev);
     navigator.mediaSession.setActionHandler('nexttrack', handleNext);
+    navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+      if (audioRef.current) {
+        const offset = details.seekOffset || 10;
+        audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - offset);
+      }
+    });
+    navigator.mediaSession.setActionHandler('seekforward', (details) => {
+      if (audioRef.current) {
+        const offset = details.seekOffset || 10;
+        const maxDur = Number.isFinite(audioRef.current.duration)
+          ? audioRef.current.duration
+          : audioRef.current.currentTime + offset;
+        audioRef.current.currentTime = Math.min(maxDur, audioRef.current.currentTime + offset);
+      }
+    });
     navigator.mediaSession.setActionHandler('seekto', (details) => {
       if (audioRef.current && typeof details.seekTime === 'number') {
         audioRef.current.currentTime = details.seekTime;
@@ -325,6 +547,10 @@ export default function App() {
     for (const file of Array.from(files)) {
       const key = `local_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       await saveLocalAudioBlob(key, file);
+      const storedBlob = await getLocalAudioBlob(key);
+      if (storedBlob) {
+        blobUrlCacheRef.current.set(key, URL.createObjectURL(storedBlob));
+      }
       const durSec = await readAudioDuration(file);
       const ext = file.name.includes('.') ? file.name.split('.').pop()!.toUpperCase() : 'AUDIO';
       const cleanName = file.name.replace(/\.[^/.]+$/, '');
@@ -357,6 +583,11 @@ export default function App() {
 
   const deleteLocalTrack = useCallback((track: Track) => {
     if (track.localFileKey) {
+      const cached = blobUrlCacheRef.current.get(track.localFileKey);
+      if (cached) {
+        URL.revokeObjectURL(cached);
+        blobUrlCacheRef.current.delete(track.localFileKey);
+      }
       void deleteLocalAudioBlob(track.localFileKey);
     }
     setSavedTrackMap((prev) => {
@@ -398,7 +629,16 @@ export default function App() {
     [registerTrack],
   );
 
-  const navItems: Array<{id: NavTab; label: string; icon: typeof Home}> = [
+  const desktopNavItems: Array<{id: NavTab; label: string; icon: typeof Home}> = [
+    {id: 'home', label: t.nav.home, icon: Home},
+    {id: 'explore', label: t.nav.explore, icon: Compass},
+    {id: 'top', label: settings.language === 'tr' ? 'Top List' : 'Top List', icon: Trophy},
+    {id: 'library', label: t.nav.library, icon: Library},
+    {id: 'favorites', label: t.nav.favorites, icon: Heart},
+    {id: 'settings', label: t.nav.settings, icon: Settings},
+  ];
+
+  const mobileNavItems: Array<{id: NavTab; label: string; icon: typeof Home}> = [
     {id: 'home', label: t.nav.home, icon: Home},
     {id: 'explore', label: t.nav.explore, icon: Compass},
     {id: 'library', label: t.nav.library, icon: Library},
@@ -406,13 +646,44 @@ export default function App() {
     {id: 'settings', label: t.nav.settings, icon: Settings},
   ];
 
+  const syncMediaSessionPosition = useCallback(
+    (audioEl: HTMLAudioElement) => {
+      if (
+        currentTrack?.source === 'local' &&
+        'mediaSession' in navigator &&
+        typeof navigator.mediaSession.setPositionState === 'function' &&
+        Number.isFinite(audioEl.duration) &&
+        audioEl.duration > 0
+      ) {
+        try {
+          navigator.mediaSession.setPositionState({
+            duration: audioEl.duration,
+            playbackRate: audioEl.playbackRate || 1,
+            position: Math.min(audioEl.currentTime, audioEl.duration),
+          });
+        } catch {
+          // Ignore browsers with strict position state validation
+        }
+      }
+    },
+    [currentTrack?.source],
+  );
+
   return (
     <div className="min-h-screen bg-zinc-50 dark:bg-[#09090B] text-zinc-950 dark:text-zinc-100 flex flex-col md:flex-row">
-      {/* Hidden HTML5 Audio Engine for Local Files */}
+      {/* Hidden HTML5 Audio Engine for Local Files (background & lock-screen capable) */}
       <audio
         ref={audioRef}
-        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-        onLoadedMetadata={(e) => setDuration(e.currentTarget.duration || 0)}
+        playsInline
+        preload="auto"
+        onTimeUpdate={(e) => {
+          setCurrentTime(e.currentTarget.currentTime);
+          syncMediaSessionPosition(e.currentTarget);
+        }}
+        onLoadedMetadata={(e) => {
+          setDuration(e.currentTarget.duration || 0);
+          syncMediaSessionPosition(e.currentTarget);
+        }}
         onEnded={handleNext}
         onPause={() => setIsPlaying(false)}
         onPlay={() => setIsPlaying(true)}
@@ -425,7 +696,7 @@ export default function App() {
         </div>
 
         <nav className="flex-1 p-4 space-y-1" aria-label="Ana gezinme">
-          {navItems.map((item) => {
+          {desktopNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -447,6 +718,44 @@ export default function App() {
         </nav>
 
         <div className="p-4 border-t border-zinc-200 dark:border-zinc-800/80 space-y-2">
+          {authReady &&
+            (user ? (
+              <button
+                type="button"
+                onClick={() => setActiveTab('top')}
+                className="w-full p-2.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 flex items-center gap-2.5 text-left hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition-colors"
+              >
+                {user.photoURL ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'Hesap'}
+                    referrerPolicy="no-referrer"
+                    className="w-8 h-8 rounded-full object-cover shrink-0"
+                  />
+                ) : (
+                  <div className="w-8 h-8 rounded-full bg-blue-600 text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                    {(user.displayName || user.email || 'N').slice(0, 1).toUpperCase()}
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-medium text-zinc-950 dark:text-white truncate">
+                    {user.displayName || 'Nova Dinleyici'}
+                  </div>
+                  <div className="text-[11px] font-mono-num text-zinc-500 dark:text-zinc-400 truncate">
+                    {myTotalPlays} {settings.language === 'tr' ? 'şarkı dinlendi' : 'plays'}
+                  </div>
+                </div>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleSignIn()}
+                className="w-full h-10 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                {settings.language === 'tr' ? 'Google ile Giriş Yap' : 'Sign In with Google'}
+              </button>
+            ))}
           <PWAInstallButton language={settings.language} />
           {directApkUrl ? (
             <a
@@ -473,10 +782,23 @@ export default function App() {
 
       {/* Main Content Canvas */}
       <div className="flex-1 md:pl-64 flex flex-col min-h-screen">
-        {/* Mobile Compact Header with direct PWA Install button */}
+        {/* Mobile Compact Header with Top List & direct PWA Install button */}
         <header className="md:hidden sticky top-0 z-30 h-14 px-4 flex items-center justify-between bg-zinc-50/90 dark:bg-[#09090B]/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800/80">
           <NovaLogo />
           <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab('top')}
+              className={`h-9 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors ${
+                activeTab === 'top'
+                  ? 'bg-blue-600 text-white'
+                  : 'bg-zinc-200/80 dark:bg-zinc-900 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-800'
+              }`}
+              aria-label="Top List"
+            >
+              <Trophy className="w-3.5 h-3.5" />
+              <span>Top</span>
+            </button>
             <PWAInstallButton language={settings.language} compact />
             {directApkUrl && (
               <a
@@ -507,6 +829,7 @@ export default function App() {
               favorites={favorites}
               playlists={playlists}
               favoriteIds={favoriteIds}
+              topListeners={leaderboard}
               resolveTrack={resolveTrack}
               onPlayTrack={(tr, q) => void playTrack(tr, q)}
               onToggleFavorite={toggleFavorite}
@@ -521,6 +844,21 @@ export default function App() {
               }}
               directApkUrl={directApkUrl}
               onOpenApkSettings={() => setActiveTab('settings')}
+              onOpenTopList={() => setActiveTab('top')}
+            />
+          )}
+
+          {activeTab === 'top' && (
+            <TopListenersView
+              language={settings.language}
+              user={user}
+              authReady={authReady}
+              authError={authError}
+              leaderboard={leaderboard}
+              myEvents={myListenEvents}
+              onSignIn={handleSignIn}
+              onSignOut={handleSignOut}
+              onUpdateDisplayName={handleUpdateDisplayName}
             />
           )}
 
@@ -611,6 +949,10 @@ export default function App() {
               settings={settings}
               localTrackCount={localTracks.length}
               serverGithubRepo={serverGithubRepo}
+              user={user}
+              myTotalPlays={myTotalPlays}
+              onSignIn={handleSignIn}
+              onSignOut={handleSignOut}
               onUpdateSettings={setSettings}
               onClearCache={() => {
                 setSearchHistory([]);
@@ -684,7 +1026,7 @@ export default function App() {
         aria-label="Mobil alt menü"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-16 bg-white/95 dark:bg-[#0C0C0F]/95 backdrop-blur-md border-t border-zinc-200 dark:border-zinc-800 grid grid-cols-5 items-center"
       >
-        {navItems.map((item) => {
+        {mobileNavItems.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
@@ -717,6 +1059,9 @@ export default function App() {
         shuffle={shuffle}
         repeatMode={repeatMode}
         isFavorite={Boolean(currentTrack && favoriteIds.has(currentTrack.id))}
+        isOnline={isOnline}
+        localTrackCount={localTracks.length}
+        playbackError={playbackError}
         onClose={() => setPlayerModalOpen(false)}
         onTogglePlay={handleTogglePlay}
         onSeek={(sec) => {
@@ -739,6 +1084,7 @@ export default function App() {
         onOpenPlaylistPicker={setPlaylistPickerTrack}
         onSelectFromQueue={(tr) => void playTrack(tr, queue)}
         onYouTubePlayState={setIsPlaying}
+        onOpenLocalLibrary={() => setActiveTab('library')}
         labels={t.player}
       />
 
@@ -765,7 +1111,11 @@ export default function App() {
         language={settings.language}
       />
 
-      <OfflineIndicator language={settings.language} />
+      <OfflineIndicator
+        language={settings.language}
+        localTrackCount={localTracks.length}
+        onOpenLibrary={() => setActiveTab('library')}
+      />
     </div>
   );
 }

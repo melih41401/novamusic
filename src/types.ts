@@ -34,4 +34,4 @@ export interface AppSettings {
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
-export type NavTab = 'home' | 'explore' | 'library' | 'favorites' | 'settings';
+export type NavTab = 'home' | 'explore' | 'top' | 'library' | 'favorites' | 'settings';

@@ -8,6 +8,7 @@
     <!-- Yerel müziklerin ekran kapalıyken Media3 ile oynatılması için -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <!-- Bildirim ve kilit ekranı medya kontrolleri (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />

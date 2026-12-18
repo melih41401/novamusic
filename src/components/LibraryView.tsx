@@ -55,10 +55,16 @@ export function LibraryView({
   const t = COPY[language];
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [editingPlaylistId, setEditingPlaylistId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
+
+  const totalLocalMb = (
+    localTracks.reduce((acc, tr) => acc + (tr.fileSizeBytes || 0), 0) /
+    (1024 * 1024)
+  ).toFixed(1);
 
   const activePlaylist = playlists.find((p) => p.id === selectedPlaylistId) || null;
   const activePlaylistTracks = activePlaylist
@@ -81,14 +87,21 @@ export function LibraryView({
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".mp3,.flac,.wav,.aac,.ogg,.m4a,audio/*"
+            accept="audio/*,.mp3,.flac,.wav,.aac,.ogg,.m4a,.opus,.webm"
             className="hidden"
             onChange={async (e) => {
               const files = e.target.files;
               if (!files || files.length === 0) return;
+              setImportError(null);
               setImporting(true);
               try {
                 await onImportLocalFiles(files);
+              } catch {
+                setImportError(
+                  language === 'tr'
+                    ? 'Ses dosyası çevrimdışı depolamaya kaydedilemedi. Cihaz hafızasını kontrol edip tekrar deneyin.'
+                    : 'Could not save audio file to offline storage. Please check available device space.',
+                );
               } finally {
                 setImporting(false);
                 e.target.value = '';
@@ -332,14 +345,34 @@ export function LibraryView({
 
       {/* Local Audio Files Section */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="font-display text-lg font-semibold text-zinc-950 dark:text-white">
-            {t.library.localTitle} ({localTracks.length})
-          </h2>
-          <span className="text-xs text-zinc-500 dark:text-zinc-400">
-            Media Session · Arka Plan Destekli
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-zinc-950 dark:text-white">
+              {t.library.localTitle} ({localTracks.length})
+            </h2>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+              {language === 'tr'
+                ? `Çevrimdışı & Ekran Kapalı Oynatma Hazır${localTracks.length > 0 ? ` · ${totalLocalMb} MB` : ''}`
+                : `Offline & Screen-Off Playback Ready${localTracks.length > 0 ? ` · ${totalLocalMb} MB` : ''}`}
+            </p>
+          </div>
+          {localTracks.length > 0 && (
+            <button
+              type="button"
+              onClick={() => onPlayTrack(localTracks[0], localTracks)}
+              className="h-9 px-3.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              {language === 'tr' ? 'Çevrimdışı Çal' : 'Play Offline'}
+            </button>
+          )}
         </div>
+
+        {importError && (
+          <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/20 text-xs text-red-600 dark:text-red-400">
+            {importError}
+          </div>
+        )}
 
         {localTracks.length === 0 ? (
           <div className="p-6 rounded-2xl bg-white dark:bg-[#121216] border border-zinc-200 dark:border-zinc-800/80 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">

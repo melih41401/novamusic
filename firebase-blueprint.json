@@ -1,0 +1,141 @@
+{
+  "entities": {
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public listener ranking record containing zero PII (no email or phone).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "totalPlays": {
+          "type": "integer"
+        },
+        "lastTrackTitle": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "lastTrackArtist": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "photoURL",
+        "totalPlays",
+        "lastTrackTitle",
+        "lastTrackArtist",
+        "isPublic",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPrivateProfile": {
+      "title": "UserPrivateProfile",
+      "description": "Owner-only private profile document isolating user email from public leaderboard reads.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "ListenEvent": {
+      "title": "ListenEvent",
+      "description": "Per-user immutable song playback log synced atomically with LeaderboardEntry.totalPlays.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "trackTitle": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "trackArtist": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "source": {
+          "type": "string",
+          "enum": ["youtube", "local"]
+        },
+        "playedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "trackId", "trackTitle", "trackArtist", "source", "playedAt"]
+    }
+  },
+  "firestore": {
+    "/leaderboard/{uid}": {
+      "schema": {"$ref": "#/entities/LeaderboardEntry"},
+      "description": "Public top listeners ranking collection ordered by totalPlays desc."
+    },
+    "/users/{uid}/private/profile": {
+      "schema": {"$ref": "#/entities/UserPrivateProfile"},
+      "description": "Owner-only private user metadata isolating PII."
+    },
+    "/users/{uid}/listenEvents/{eventId}": {
+      "schema": {"$ref": "#/entities/ListenEvent"},
+      "description": "Owner-only listening history subcollection synced atomically with leaderboard totalPlays."
+    }
+  }
+}
