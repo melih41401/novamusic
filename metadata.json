@@ -1,0 +1,6 @@
+{
+  "name": "NOVA MUSIC",
+  "description": "YouTube entegrasyonlu, yerel ses ve Android Media3 mimarisine sahip modern müzik deneyimi ve açık kaynak Android Studio projesi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,36 @@
+export type TrackSource = 'youtube' | 'local';
+
+export interface Track {
+  id: string;
+  title: string;
+  artist: string;
+  thumbnail: string;
+  duration: string;
+  durationSec: number;
+  contentType: string;
+  category: string;
+  source: TrackSource;
+  videoId?: string;
+  localFileKey?: string;
+  fileSizeBytes?: number;
+  addedAt?: number;
+}
+
+export interface Playlist {
+  id: string;
+  name: string;
+  createdAt: number;
+  trackIds: string[];
+}
+
+export interface AppSettings {
+  theme: 'dark' | 'light';
+  language: 'tr' | 'en';
+  notificationsEnabled: boolean;
+  audioNormalization: boolean;
+  audioQuality: 'high' | 'standard';
+}
+
+export type RepeatMode = 'off' | 'all' | 'one';
+
+export type NavTab = 'home' | 'explore' | 'library' | 'favorites' | 'settings';

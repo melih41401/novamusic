@@ -1,0 +1,3 @@
+# Kopyalayıp "local.properties" olarak kaydedin. Bu dosyayı ASLA GitHub'a yüklemeyin.
+sdk.dir=/Users/your-user/Library/Android/sdk
+YOUTUBE_API_KEY=YOUR_YOUTUBE_DATA_API_V3_KEY_HERE
