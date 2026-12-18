@@ -20,6 +20,8 @@ interface HomeViewProps {
   onOpenPlaylistPicker: (track: Track) => void;
   onQuickSearch: (query: string) => void;
   onOpenLibraryPlaylist: (playlistId: string) => void;
+  directApkUrl: string;
+  onOpenApkSettings: () => void;
 }
 
 export function HomeView({
@@ -37,6 +39,8 @@ export function HomeView({
   onOpenPlaylistPicker,
   onQuickSearch,
   onOpenLibraryPlaylist,
+  directApkUrl,
+  onOpenApkSettings,
 }: HomeViewProps) {
   const t = COPY[language];
   const [query, setQuery] = useState('');
@@ -102,14 +106,26 @@ export function HomeView({
               </button>
             )}
 
-            <a
-              href="/api/download/android-zip"
-              download="nova-music-android.zip"
-              className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/15 text-white text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
-            >
-              <Download className="w-4 h-4" />
-              {t.home.downloadAndroid}
-            </a>
+            {directApkUrl ? (
+              <a
+                href={directApkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/15 text-white text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Download className="w-4 h-4" />
+                {language === 'tr' ? 'APK İndir' : 'Download APK'}
+              </a>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenApkSettings}
+                className="h-12 px-4 rounded-xl bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/15 text-white text-xs font-medium inline-flex items-center justify-center gap-2 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Download className="w-4 h-4" />
+                {language === 'tr' ? 'Android APK' : 'Android APK'}
+              </button>
+            )}
           </div>
         </div>
       </section>

@@ -94,10 +94,14 @@ async function startServer() {
   app.use(express.json({limit: '1mb'}));
 
   app.get('/api/health', (_req, res) => {
+    const rawRepo = (process.env.GITHUB_REPO || '').trim();
+    const validRepo = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(rawRepo) ? rawRepo : '';
     res.json({
       status: 'ok',
       youtubeApiConfigured: Boolean(process.env.YOUTUBE_API_KEY && process.env.YOUTUBE_API_KEY !== 'MY_YOUTUBE_API_KEY'),
       androidProjectReady: fs.existsSync(ANDROID_PROJECT_DIR),
+      githubRepo: validRepo,
+      directApkUrl: validRepo ? `https://github.com/${validRepo}/releases/download/latest/nova-music.apk` : '',
     });
   });
 

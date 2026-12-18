@@ -19,6 +19,7 @@ import {LibraryView} from './components/LibraryView';
 import {NovaLogo} from './components/NovaLogo';
 import {NowPlayingModal} from './components/NowPlayingModal';
 import {PlaylistPickerModal} from './components/PlaylistPickerModal';
+import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
 import {SettingsView} from './components/SettingsView';
 import {TrackArtwork} from './components/TrackArtwork';
 import {CURATED_YOUTUBE_CATALOG} from './data/catalog';
@@ -66,6 +67,7 @@ export default function App() {
   );
   const [liveTrending, setLiveTrending] = useState<Track[]>([]);
   const [youtubeApiConfigured, setYoutubeApiConfigured] = useState(false);
+  const [serverGithubRepo, setServerGithubRepo] = useState('');
 
   const [exploreQuery, setExploreQuery] = useState('');
   const [selectedLibraryPlaylistId, setSelectedLibraryPlaylistId] = useState<string | null>(null);
@@ -103,9 +105,10 @@ export default function App() {
   useEffect(() => {
     void fetch('/api/health')
       .then((r) => r.json())
-      .then((data: {youtubeApiConfigured?: boolean}) => {
+      .then((data: {youtubeApiConfigured?: boolean; githubRepo?: string}) => {
         const live = Boolean(data.youtubeApiConfigured);
         setYoutubeApiConfigured(live);
+        if (data.githubRepo) setServerGithubRepo(data.githubRepo);
         if (live) {
           void fetch('/api/youtube/trending?region=TR')
             .then((r) => r.json())
@@ -161,6 +164,11 @@ export default function App() {
   const trendingTracks = liveTrending.length > 0 ? liveTrending : CURATED_YOUTUBE_CATALOG.slice(0, 6);
   const popularTracks = CURATED_YOUTUBE_CATALOG.slice(3, 10);
   const discoveredTracks = CURATED_YOUTUBE_CATALOG.slice(10, 16);
+
+  const effectiveRepo = settings.githubRepo || serverGithubRepo;
+  const directApkUrl = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(effectiveRepo || '')
+    ? `https://github.com/${effectiveRepo}/releases/download/latest/nova-music.apk`
+    : '';
 
   const registerTrack = useCallback((track: Track) => {
     setSavedTrackMap((prev) => {
@@ -439,30 +447,49 @@ export default function App() {
         </nav>
 
         <div className="p-4 border-t border-zinc-200 dark:border-zinc-800/80 space-y-2">
-          <a
-            href="/api/download/android-zip"
-            download="nova-music-android.zip"
-            className="w-full h-10 px-3.5 rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-medium inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity whitespace-nowrap"
-          >
-            <Download className="w-3.5 h-3.5" />
-            {t.home.downloadAndroid}
-          </a>
+          <PWAInstallButton language={settings.language} />
+          {directApkUrl ? (
+            <a
+              href={directApkUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full h-10 px-3.5 rounded-xl bg-zinc-950 dark:bg-white text-white dark:text-zinc-950 text-xs font-medium inline-flex items-center justify-center gap-2 hover:opacity-90 transition-opacity whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              nova-music.apk
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              className="w-full h-10 px-3.5 rounded-xl bg-zinc-100 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 text-xs font-medium inline-flex items-center justify-center gap-2 hover:bg-zinc-200 dark:hover:bg-zinc-800 transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              {settings.language === 'tr' ? 'Android APK Kurulumu' : 'Android APK Setup'}
+            </button>
+          )}
         </div>
       </aside>
 
       {/* Main Content Canvas */}
       <div className="flex-1 md:pl-64 flex flex-col min-h-screen">
-        {/* Mobile Compact Header (only brand + ZIP action, keeping sticky footprint ultra slim) */}
+        {/* Mobile Compact Header with direct PWA Install button */}
         <header className="md:hidden sticky top-0 z-30 h-14 px-4 flex items-center justify-between bg-zinc-50/90 dark:bg-[#09090B]/90 backdrop-blur-md border-b border-zinc-200 dark:border-zinc-800/80">
           <NovaLogo />
-          <a
-            href="/api/download/android-zip"
-            download="nova-music-android.zip"
-            className="h-9 px-3 rounded-lg bg-blue-600 text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <Download className="w-3.5 h-3.5" />
-            ZIP
-          </a>
+          <div className="flex items-center gap-2">
+            <PWAInstallButton language={settings.language} compact />
+            {directApkUrl && (
+              <a
+                href={directApkUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="h-9 px-3 rounded-lg bg-zinc-900 dark:bg-zinc-800 text-white text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <Download className="w-3.5 h-3.5" />
+                APK
+              </a>
+            )}
+          </div>
         </header>
 
         <main
@@ -492,6 +519,8 @@ export default function App() {
                 setSelectedLibraryPlaylistId(id);
                 setActiveTab('library');
               }}
+              directApkUrl={directApkUrl}
+              onOpenApkSettings={() => setActiveTab('settings')}
             />
           )}
 
@@ -581,6 +610,7 @@ export default function App() {
             <SettingsView
               settings={settings}
               localTrackCount={localTracks.length}
+              serverGithubRepo={serverGithubRepo}
               onUpdateSettings={setSettings}
               onClearCache={() => {
                 setSearchHistory([]);
@@ -734,6 +764,8 @@ export default function App() {
         onClose={() => setShowAndroidInspector(false)}
         language={settings.language}
       />
+
+      <OfflineIndicator language={settings.language} />
     </div>
   );
 }

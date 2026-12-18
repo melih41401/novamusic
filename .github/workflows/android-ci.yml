@@ -1,4 +1,4 @@
-name: NOVA MUSIC — Android APK CI & Release
+name: NOVA MUSIC — Direct Android APK Build & Release
 
 on:
   push:
@@ -47,14 +47,31 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Upload Debug APK Artifact
+      - name: Prepare Direct nova-music.apk
+        run: |
+          mkdir -p dist-apk
+          cp app/build/outputs/apk/debug/app-debug.apk dist-apk/nova-music.apk
+
+      - name: Upload Direct APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: nova-music-debug-apk
-          path: android-project/app/build/outputs/apk/debug/*.apk
+          name: nova-music-apk
+          path: android-project/dist-apk/nova-music.apk
           retention-days: 30
 
-      - name: Decode Release Keystore (if configured for Release Tag)
+      - name: Publish Direct Downloadable APK Release (on main/master)
+        if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: NOVA MUSIC — Direkt Android APK
+          body: |
+            Android cihazınıza doğrudan kurulabilir **nova-music.apk** dosyası.
+            ZIP açmadan doğrudan `nova-music.apk` dosyasına dokunup kurabilirsiniz.
+          files: android-project/dist-apk/nova-music.apk
+          make_latest: true
+
+      - name: Decode Release Keystore (on version tag)
         if: startsWith(github.ref, 'refs/tags/v') && secrets.RELEASE_KEYSTORE_BASE64 != ''
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
@@ -67,13 +84,15 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleRelease
+        run: |
+          gradle assembleRelease
+          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
+            cp app/build/outputs/apk/release/app-release.apk dist-apk/nova-music-release.apk
+          fi
 
-      - name: Create GitHub Release with APK
+      - name: Create Versioned GitHub Release with Direct APK
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: |
-            android-project/app/build/outputs/apk/debug/*.apk
-            android-project/app/build/outputs/apk/release/*.apk
+          files: android-project/dist-apk/*.apk

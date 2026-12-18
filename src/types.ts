@@ -29,6 +29,7 @@ export interface AppSettings {
   notificationsEnabled: boolean;
   audioNormalization: boolean;
   audioQuality: 'high' | 'standard';
+  githubRepo?: string;
 }
 
 export type RepeatMode = 'off' | 'all' | 'one';
