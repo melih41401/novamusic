@@ -1,5 +1,5 @@
-import {Clock, Heart, Info, Link2, ListPlus, Play, Search, Trash2} from 'lucide-react';
-import {useEffect, useState} from 'react';
+import {Clock, Headphones, Heart, Info, Link2, ListPlus, Play, Search, Trash2} from 'lucide-react';
+import {useEffect, useMemo, useState} from 'react';
 import {CURATED_YOUTUBE_CATALOG, MUSIC_CATEGORIES} from '../data/catalog';
 import {COPY} from '../data/i18n';
 import {Track} from '../types';
@@ -11,6 +11,8 @@ interface ExploreViewProps {
   searchHistory: string[];
   favoriteIds: Set<string>;
   youtubeApiConfigured: boolean;
+  defaultStreamTracks: Track[];
+  defaultRadioStations: Track[];
   onAddSearchHistory: (q: string) => void;
   onClearSearchHistory: () => void;
   onPlayTrack: (track: Track, queue: Track[]) => void;
@@ -30,6 +32,8 @@ export function ExploreView({
   searchHistory,
   favoriteIds,
   youtubeApiConfigured,
+  defaultStreamTracks,
+  defaultRadioStations,
   onAddSearchHistory,
   onClearSearchHistory,
   onPlayTrack,
@@ -39,22 +43,37 @@ export function ExploreView({
 }: ExploreViewProps) {
   const t = COPY[language];
   const [query, setQuery] = useState(initialQuery);
+  const [sourceFilter, setSourceFilter] = useState<'all' | 'stream' | 'youtube'>('all');
   const [selectedCategory, setSelectedCategory] = useState<string>('Tümü');
-  const [results, setResults] = useState<Track[]>(CURATED_YOUTUBE_CATALOG);
+  const [ytResults, setYtResults] = useState<Track[]>(CURATED_YOUTUBE_CATALOG);
+  const [streamResults, setStreamResults] = useState<Track[]>([
+    ...defaultStreamTracks,
+    ...defaultRadioStations,
+  ]);
+  const [hasSearched, setHasSearched] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [searchMode, setSearchMode] = useState<'live' | 'curated'>(
     youtubeApiConfigured ? 'live' : 'curated',
   );
 
+  useEffect(() => {
+    if (!hasSearched) {
+      setStreamResults([...defaultStreamTracks, ...defaultRadioStations]);
+    }
+  }, [defaultRadioStations, defaultStreamTracks, hasSearched]);
+
   const runSearch = async (raw: string) => {
     const cleaned = raw.trim();
     setError(null);
     if (!cleaned) {
-      setResults(CURATED_YOUTUBE_CATALOG);
+      setHasSearched(false);
+      setYtResults(CURATED_YOUTUBE_CATALOG);
+      setStreamResults([...defaultStreamTracks, ...defaultRadioStations]);
       return;
     }
 
+    setHasSearched(true);
     onAddSearchHistory(cleaned);
     setLoading(true);
 
@@ -65,7 +84,9 @@ export function ExploreView({
         const data = (await resp.json()) as {track?: Track; error?: string};
         if (resp.ok && data.track) {
           onRegisterExternalTrack(data.track);
-          setResults([data.track]);
+          setYtResults([data.track]);
+          setStreamResults([]);
+          setSourceFilter('youtube');
           onPlayTrack(data.track, [data.track]);
           setLoading(false);
           return;
@@ -75,29 +96,48 @@ export function ExploreView({
         return;
       }
 
-      const resp = await fetch(`/api/youtube/search?q=${encodeURIComponent(cleaned)}`);
-      const data = (await resp.json()) as {
-        mode?: 'live' | 'curated' | 'error';
-        items?: Track[];
-        error?: string;
-      };
+      const [streamResp, ytResp] = await Promise.allSettled([
+        fetch(`/api/stream/search?q=${encodeURIComponent(cleaned)}`).then((r) => r.json()),
+        fetch(`/api/youtube/search?q=${encodeURIComponent(cleaned)}`).then((r) => r.json()),
+      ]);
 
-      if (data.mode === 'live' && Array.isArray(data.items)) {
-        setSearchMode('live');
-        data.items.forEach(onRegisterExternalTrack);
-        setResults(data.items);
-      } else if (data.mode === 'error') {
-        setError(data.error || 'Arama sırasında hata oluştu.');
+      if (streamResp.status === 'fulfilled') {
+        const sData = streamResp.value as {tracks?: Track[]; stations?: Track[]};
+        const combinedStreams = [
+          ...(Array.isArray(sData.tracks) ? sData.tracks : []),
+          ...(Array.isArray(sData.stations) ? sData.stations : []),
+        ];
+        combinedStreams.forEach(onRegisterExternalTrack);
+        setStreamResults(combinedStreams);
       } else {
-        setSearchMode('curated');
-        const lower = cleaned.toLowerCase();
-        const filtered = CURATED_YOUTUBE_CATALOG.filter(
-          (item) =>
-            item.title.toLowerCase().includes(lower) ||
-            item.artist.toLowerCase().includes(lower) ||
-            item.category.toLowerCase().includes(lower),
-        );
-        setResults(filtered);
+        setStreamResults([]);
+      }
+
+      if (ytResp.status === 'fulfilled') {
+        const data = ytResp.value as {
+          mode?: 'live' | 'curated' | 'error';
+          items?: Track[];
+          error?: string;
+        };
+        if (data.mode === 'live' && Array.isArray(data.items)) {
+          setSearchMode('live');
+          data.items.forEach(onRegisterExternalTrack);
+          setYtResults(data.items);
+        } else if (data.mode === 'error') {
+          setError(data.error || 'YouTube araması sırasında hata oluştu.');
+          setYtResults([]);
+        } else {
+          setSearchMode('curated');
+          const lower = cleaned.toLowerCase();
+          setYtResults(
+            CURATED_YOUTUBE_CATALOG.filter(
+              (item) =>
+                item.title.toLowerCase().includes(lower) ||
+                item.artist.toLowerCase().includes(lower) ||
+                item.category.toLowerCase().includes(lower),
+            ),
+          );
+        }
       }
     } catch {
       setError('Sunucu bağlantısı kurulamadı.');
@@ -114,10 +154,17 @@ export function ExploreView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialQuery]);
 
+  const combinedResults = useMemo(() => {
+    if (sourceFilter === 'stream') return streamResults;
+    if (sourceFilter === 'youtube') return ytResults;
+    // Show background-capable streams first so phone screen-off listening is always 1 tap away
+    return [...streamResults, ...ytResults];
+  }, [sourceFilter, streamResults, ytResults]);
+
   const displayedResults =
     selectedCategory === 'Tümü'
-      ? results
-      : results.filter((item) => item.category.toLowerCase() === selectedCategory.toLowerCase());
+      ? combinedResults
+      : combinedResults.filter((item) => item.category.toLowerCase() === selectedCategory.toLowerCase());
 
   return (
     <div className="space-y-8 pb-10">
@@ -156,6 +203,46 @@ export function ExploreView({
           </button>
         </form>
 
+        {/* Source Filter Tabs (Background Audio Streams vs YouTube) */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          {(
+            [
+              {
+                id: 'all',
+                label: language === 'tr' ? 'Tümü' : 'All',
+              },
+              {
+                id: 'stream',
+                label:
+                  language === 'tr'
+                    ? `Arka Plan Ses Akışı (${streamResults.length})`
+                    : `Background Audio (${streamResults.length})`,
+              },
+              {
+                id: 'youtube',
+                label: `YouTube (${ytResults.length})`,
+              },
+            ] as const
+          ).map((tab) => {
+            const active = sourceFilter === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSourceFilter(tab.id)}
+                className={`px-3.5 py-2 text-xs font-medium rounded-lg inline-flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-blue-600 text-white'
+                    : 'bg-zinc-200/70 dark:bg-zinc-900 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-200 dark:hover:bg-zinc-800'
+                }`}
+              >
+                {tab.id === 'stream' && <Headphones className="w-3.5 h-3.5" />}
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
         {/* Category Filter Buttons */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
           {MUSIC_CATEGORIES.map((cat) => {
@@ -181,7 +268,13 @@ export function ExploreView({
         <div className="flex items-start gap-2.5 text-xs text-zinc-600 dark:text-zinc-400">
           <Info className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
           <p className="leading-relaxed">
-            {searchMode === 'live' ? t.explore.liveNotice : t.explore.curatedNotice}
+            {sourceFilter === 'stream'
+              ? language === 'tr'
+                ? 'Arka Plan Ses Akışı (Audius ve Canlı Radyo) parçaları telefon ekranı kapalıyken ve başka uygulamalardayken kesintisiz çalar.'
+                : 'Background Audio streams (Audius & Live Radio) continue playing with screen locked or in other apps.'
+              : searchMode === 'live'
+                ? t.explore.liveNotice
+                : t.explore.curatedNotice}
           </p>
         </div>
       </div>

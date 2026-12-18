@@ -81,6 +81,8 @@ export default function App() {
     localStore.loadSearchHistory(),
   );
   const [liveTrending, setLiveTrending] = useState<Track[]>([]);
+  const [streamTracks, setStreamTracks] = useState<Track[]>([]);
+  const [radioStations, setRadioStations] = useState<Track[]>([]);
   const [youtubeApiConfigured, setYoutubeApiConfigured] = useState(false);
   const [serverGithubRepo, setServerGithubRepo] = useState('');
 
@@ -229,6 +231,29 @@ export default function App() {
       .catch(() => {
         // Fallback to curated catalog seamlessly
       });
+
+    // Fetch legal direct-audio background streams (Audius + Turkish HTTPS MP3 Live Radio)
+    void fetch('/api/stream/trending')
+      .then((r) => r.json())
+      .then((data: {tracks?: Track[]; stations?: Track[]}) => {
+        const nextTracks = Array.isArray(data.tracks) ? data.tracks : [];
+        const nextStations = Array.isArray(data.stations) ? data.stations : [];
+        if (nextTracks.length > 0) setStreamTracks(nextTracks);
+        if (nextStations.length > 0) setRadioStations(nextStations);
+        if (nextTracks.length > 0 || nextStations.length > 0) {
+          setSavedTrackMap((prev) => {
+            const next = {...prev};
+            [...nextTracks, ...nextStations].forEach((item) => {
+              next[item.id] = item;
+            });
+            localStore.saveSavedTracks(next);
+            return next;
+          });
+        }
+      })
+      .catch(() => {
+        // Offline or unreachable; local library remains ready
+      });
   }, []);
 
   // Catalog + saved track resolver
@@ -351,6 +376,39 @@ export default function App() {
         return;
       }
 
+      // Direct online audio streams (Audius / Live HTTPS MP3 Radio — background & lock-screen capable)
+      if (track.source === 'stream') {
+        setPlayerModalOpen(true);
+        const audio = audioRef.current;
+        if (!audio || !track.streamUrl) return;
+        if (!isOnline) {
+          audio.pause();
+          setIsPlaying(false);
+          return;
+        }
+        if (audio.src !== track.streamUrl) {
+          audio.src = track.streamUrl;
+          audio.load();
+        }
+        if (!track.isLiveStream) {
+          audio.currentTime = 0;
+        }
+        audio.volume = volume;
+        try {
+          await audio.play();
+          setIsPlaying(true);
+          setPlaybackError(null);
+        } catch {
+          setIsPlaying(false);
+          setPlaybackError(
+            settings.language === 'tr'
+              ? 'Ses akışı başlatılamadı. Tekrar denemek için Oynat butonuna dokunun.'
+              : 'Could not start audio stream. Tap Play to retry.',
+          );
+        }
+        return;
+      }
+
       // Local offline audio playback via pre-warmed IndexedDB Blob URL + HTML5 Audio
       setPlayerModalOpen(true);
       const audio = audioRef.current;
@@ -414,7 +472,7 @@ export default function App() {
 
   const handleNext = useCallback(() => {
     if (!currentTrack || queue.length === 0) return;
-    if (repeatMode === 'one' && currentTrack.source === 'local' && audioRef.current) {
+    if (repeatMode === 'one' && currentTrack.source !== 'youtube' && !currentTrack.isLiveStream && audioRef.current) {
       audioRef.current.currentTime = 0;
       void audioRef.current.play();
       return;
@@ -437,7 +495,12 @@ export default function App() {
 
   const handlePrev = useCallback(() => {
     if (!currentTrack || queue.length === 0) return;
-    if (currentTrack.source === 'local' && audioRef.current && audioRef.current.currentTime > 3) {
+    if (
+      currentTrack.source !== 'youtube' &&
+      !currentTrack.isLiveStream &&
+      audioRef.current &&
+      audioRef.current.currentTime > 3
+    ) {
       audioRef.current.currentTime = 0;
       return;
     }
@@ -455,14 +518,19 @@ export default function App() {
     }
     const audio = audioRef.current;
     if (!audio) return;
-    if (!audio.src && currentTrack.localFileKey) {
-      const cachedUrl = blobUrlCacheRef.current.get(currentTrack.localFileKey);
-      if (cachedUrl) {
-        audio.src = cachedUrl;
+    if (!audio.src) {
+      if (currentTrack.source === 'stream' && currentTrack.streamUrl) {
+        audio.src = currentTrack.streamUrl;
         audio.load();
-      } else {
-        void playTrack(currentTrack, queue);
-        return;
+      } else if (currentTrack.localFileKey) {
+        const cachedUrl = blobUrlCacheRef.current.get(currentTrack.localFileKey);
+        if (cachedUrl) {
+          audio.src = cachedUrl;
+          audio.load();
+        } else {
+          void playTrack(currentTrack, queue);
+          return;
+        }
       }
     }
     if (audio.paused) {
@@ -482,51 +550,62 @@ export default function App() {
     }
   }, [currentTrack, playTrack, queue, volume]);
 
-  // Wire Browser Media Session API for local audio lock-screen / headset / Bluetooth controls
+  // Wire Browser Media Session API for local audio & legal online streams (lock-screen / headset / Bluetooth)
   useEffect(() => {
     if (
       !currentTrack ||
-      currentTrack.source !== 'local' ||
+      currentTrack.source === 'youtube' ||
       !settings.notificationsEnabled ||
       !('mediaSession' in navigator)
     ) {
       return;
     }
     const origin = window.location.origin;
+    const artworkList: MediaImage[] = [];
+    if (currentTrack.thumbnail && currentTrack.thumbnail.startsWith('https://')) {
+      artworkList.push({src: currentTrack.thumbnail, sizes: '512x512', type: 'image/jpeg'});
+    }
+    artworkList.push(
+      {src: `${origin}/pwa-192x192.png`, sizes: '192x192', type: 'image/png'},
+      {src: `${origin}/pwa-512x512.png`, sizes: '512x512', type: 'image/png'},
+    );
     navigator.mediaSession.metadata = new MediaMetadata({
       title: currentTrack.title,
       artist: currentTrack.artist,
-      album: 'NOVA MUSIC',
-      artwork: [
-        {src: `${origin}/pwa-192x192.png`, sizes: '192x192', type: 'image/png'},
-        {src: `${origin}/pwa-512x512.png`, sizes: '512x512', type: 'image/png'},
-      ],
+      album: currentTrack.streamProvider === 'radio' ? 'NOVA Canlı Radyo' : 'NOVA MUSIC',
+      artwork: artworkList,
     });
     navigator.mediaSession.playbackState = isPlaying ? 'playing' : 'paused';
     navigator.mediaSession.setActionHandler('play', handleTogglePlay);
     navigator.mediaSession.setActionHandler('pause', handleTogglePlay);
     navigator.mediaSession.setActionHandler('previoustrack', handlePrev);
     navigator.mediaSession.setActionHandler('nexttrack', handleNext);
-    navigator.mediaSession.setActionHandler('seekbackward', (details) => {
-      if (audioRef.current) {
-        const offset = details.seekOffset || 10;
-        audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - offset);
-      }
-    });
-    navigator.mediaSession.setActionHandler('seekforward', (details) => {
-      if (audioRef.current) {
-        const offset = details.seekOffset || 10;
-        const maxDur = Number.isFinite(audioRef.current.duration)
-          ? audioRef.current.duration
-          : audioRef.current.currentTime + offset;
-        audioRef.current.currentTime = Math.min(maxDur, audioRef.current.currentTime + offset);
-      }
-    });
-    navigator.mediaSession.setActionHandler('seekto', (details) => {
-      if (audioRef.current && typeof details.seekTime === 'number') {
-        audioRef.current.currentTime = details.seekTime;
-      }
-    });
+    if (currentTrack.isLiveStream) {
+      navigator.mediaSession.setActionHandler('seekbackward', null);
+      navigator.mediaSession.setActionHandler('seekforward', null);
+      navigator.mediaSession.setActionHandler('seekto', null);
+    } else {
+      navigator.mediaSession.setActionHandler('seekbackward', (details) => {
+        if (audioRef.current) {
+          const offset = details.seekOffset || 10;
+          audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - offset);
+        }
+      });
+      navigator.mediaSession.setActionHandler('seekforward', (details) => {
+        if (audioRef.current) {
+          const offset = details.seekOffset || 10;
+          const maxDur = Number.isFinite(audioRef.current.duration)
+            ? audioRef.current.duration
+            : audioRef.current.currentTime + offset;
+          audioRef.current.currentTime = Math.min(maxDur, audioRef.current.currentTime + offset);
+        }
+      });
+      navigator.mediaSession.setActionHandler('seekto', (details) => {
+        if (audioRef.current && typeof details.seekTime === 'number') {
+          audioRef.current.currentTime = details.seekTime;
+        }
+      });
+    }
   }, [currentTrack, handleNext, handlePrev, handleTogglePlay, isPlaying, settings.notificationsEnabled]);
 
   const toggleFavorite = useCallback(
@@ -649,7 +728,9 @@ export default function App() {
   const syncMediaSessionPosition = useCallback(
     (audioEl: HTMLAudioElement) => {
       if (
-        currentTrack?.source === 'local' &&
+        currentTrack &&
+        currentTrack.source !== 'youtube' &&
+        !currentTrack.isLiveStream &&
         'mediaSession' in navigator &&
         typeof navigator.mediaSession.setPositionState === 'function' &&
         Number.isFinite(audioEl.duration) &&
@@ -666,7 +747,7 @@ export default function App() {
         }
       }
     },
-    [currentTrack?.source],
+    [currentTrack],
   );
 
   return (
@@ -823,6 +904,8 @@ export default function App() {
             <HomeView
               language={settings.language}
               trending={trendingTracks}
+              streamTracks={streamTracks}
+              radioStations={radioStations}
               popular={popularTracks}
               discovered={discoveredTracks}
               recent={recentTracks}
@@ -869,6 +952,8 @@ export default function App() {
               searchHistory={searchHistory}
               favoriteIds={favoriteIds}
               youtubeApiConfigured={youtubeApiConfigured}
+              defaultStreamTracks={streamTracks}
+              defaultRadioStations={radioStations}
               onAddSearchHistory={(q) => {
                 setSearchHistory((prev) => {
                   const next = [q, ...prev.filter((item) => item.toLowerCase() !== q.toLowerCase())].slice(
@@ -1003,7 +1088,7 @@ export default function App() {
               className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-full bg-blue-600 hover:bg-blue-500 text-white"
               aria-label={isPlaying ? 'Duraklat' : 'Oynat'}
             >
-              {isPlaying && currentTrack.source === 'local' ? (
+              {isPlaying && currentTrack.source !== 'youtube' ? (
                 <Pause className="w-4 h-4" />
               ) : (
                 <Play className="w-4 h-4 ml-0.5 fill-current" />

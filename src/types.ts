@@ -1,4 +1,4 @@
-export type TrackSource = 'youtube' | 'local';
+export type TrackSource = 'youtube' | 'local' | 'stream';
 
 export interface Track {
   id: string;
@@ -11,6 +11,9 @@ export interface Track {
   category: string;
   source: TrackSource;
   videoId?: string;
+  streamUrl?: string;
+  isLiveStream?: boolean;
+  streamProvider?: 'audius' | 'radio';
   localFileKey?: string;
   fileSizeBytes?: number;
   addedAt?: number;

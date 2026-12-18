@@ -95,6 +95,9 @@ export function NowPlayingModal({
   if (!open || !track) return null;
 
   const isLocal = track.source === 'local';
+  const isStream = track.source === 'stream';
+  const isDirectAudio = isLocal || isStream;
+  const isLiveRadio = Boolean(track.isLiveStream);
 
   return (
     <div
@@ -171,13 +174,35 @@ export function NowPlayingModal({
                 </button>
               </div>
             )
+          ) : isStream && !isOnline ? (
+            <div className="w-full max-w-md mx-auto aspect-square rounded-3xl bg-zinc-900 border border-zinc-800 p-6 flex flex-col items-center justify-center text-center gap-4">
+              <WifiOff className="w-10 h-10 text-amber-400" />
+              <div className="space-y-1.5">
+                <div className="font-display text-base font-semibold text-white">
+                  İnternet Bağlantısı Yok
+                </div>
+                <p className="text-xs text-zinc-400 leading-relaxed">
+                  Çevrimiçi ses akışı için internet gerekir. İnternetsiz dinlemek için yerel müzik kütüphanenize geçebilirsiniz.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenLocalLibrary();
+                }}
+                className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-medium transition-colors"
+              >
+                Çevrimdışı Kütüphaneye Git ({localTrackCount})
+              </button>
+            </div>
           ) : (
             <div className="w-full max-w-md mx-auto aspect-square rounded-3xl overflow-hidden border border-zinc-200 dark:border-zinc-800 shadow-2xl">
               <TrackArtwork src={track.thumbnail} alt={track.title} size="lg" className="w-full h-full" />
             </div>
           )}
 
-          {isLocal && playbackError && (
+          {isDirectAudio && playbackError && (
             <div className="rounded-xl p-3.5 bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3">
               <p className="text-xs text-amber-700 dark:text-amber-300">{playbackError}</p>
               <button
@@ -224,25 +249,34 @@ export function NowPlayingModal({
             </div>
           </div>
 
-          {/* Local Audio Controls (Full Scrubber + Shuffle + Repeat + Volume) */}
-          {isLocal ? (
+          {/* Direct Audio Controls (Local Files + Audius + Live Radio — Full Background Support) */}
+          {isDirectAudio ? (
             <div className="space-y-5 pt-2">
-              <div className="space-y-2">
-                <input
-                  type="range"
-                  min={0}
-                  max={Math.max(duration, 1)}
-                  step={0.5}
-                  value={Math.min(currentTime, duration || 0)}
-                  onChange={(e) => onSeek(Number(e.target.value))}
-                  aria-label="İlerleme çubuğu"
-                  className="nova-slider w-full bg-zinc-200 dark:bg-zinc-800 rounded-full h-1.5"
-                />
-                <div className="flex items-center justify-between text-xs font-mono-num text-zinc-500 dark:text-zinc-400">
-                  <span>{formatDuration(currentTime)}</span>
-                  <span>{formatDuration(duration)}</span>
+              {isLiveRadio ? (
+                <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400 py-1">
+                  <span className="font-medium text-blue-600 dark:text-blue-400">
+                    Canlı Yayın · Arka Plan &amp; Ekran Kapalı Aktif
+                  </span>
+                  <span className="font-mono-num">CANLI</span>
                 </div>
-              </div>
+              ) : (
+                <div className="space-y-2">
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(duration, 1)}
+                    step={0.5}
+                    value={Math.min(currentTime, duration || 0)}
+                    onChange={(e) => onSeek(Number(e.target.value))}
+                    aria-label="İlerleme çubuğu"
+                    className="nova-slider w-full bg-zinc-200 dark:bg-zinc-800 rounded-full h-1.5"
+                  />
+                  <div className="flex items-center justify-between text-xs font-mono-num text-zinc-500 dark:text-zinc-400">
+                    <span>{formatDuration(currentTime)}</span>
+                    <span>{formatDuration(duration)}</span>
+                  </div>
+                </div>
+              )}
 
               <div className="flex items-center justify-center gap-3 md:gap-5">
                 <button
@@ -343,10 +377,18 @@ export function NowPlayingModal({
             <Info className="w-4 h-4 text-blue-500 shrink-0 mt-0.5" />
             <div className="space-y-1">
               <div className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                {isLocal ? labels.localPolicyTitle : labels.ytPolicyTitle}
+                {isLocal
+                  ? labels.localPolicyTitle
+                  : isStream
+                    ? 'Arka Plan & Kilit Ekranı Aktif'
+                    : labels.ytPolicyTitle}
               </div>
               <p className="text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-                {isLocal ? labels.localPolicyBody : labels.ytPolicyBody}
+                {isLocal
+                  ? labels.localPolicyBody
+                  : isStream
+                    ? 'Bu doğrudan ses akışı telefon ekranı kapandığında, başka uygulamaya geçtiğinizde ve Bluetooth/kilit ekranı medya kontrolleriyle kesintisiz devam eder.'
+                    : labels.ytPolicyBody}
               </p>
             </div>
           </div>

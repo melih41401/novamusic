@@ -1,4 +1,4 @@
-import {Download, Heart, ListMusic, ListPlus, Play, Search, Trophy} from 'lucide-react';
+import {Download, Heart, Headphones, ListMusic, ListPlus, Play, Radio, Search, Trophy} from 'lucide-react';
 import {useState} from 'react';
 import {HERO_STAGE_IMAGE} from '../data/catalog';
 import {COPY} from '../data/i18n';
@@ -9,6 +9,8 @@ import {TrackArtwork} from './TrackArtwork';
 interface HomeViewProps {
   language: 'tr' | 'en';
   trending: Track[];
+  streamTracks: Track[];
+  radioStations: Track[];
   popular: Track[];
   discovered: Track[];
   recent: Track[];
@@ -30,6 +32,8 @@ interface HomeViewProps {
 export function HomeView({
   language,
   trending,
+  streamTracks,
+  radioStations,
   popular,
   discovered,
   recent,
@@ -189,6 +193,72 @@ export function HomeView({
           </div>
         )}
       </section>
+
+      {/* Background-Ready Online Direct Audio Streams (Audius) */}
+      {streamTracks.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <div className="flex items-center gap-2">
+                <Headphones className="w-4 h-4 text-blue-500 shrink-0" />
+                <h2 className="font-display text-xl font-semibold text-zinc-950 dark:text-white tracking-tight">
+                  {language === 'tr' ? 'Arka Plan & Ekran Kapalı Müzik' : 'Background & Screen-Off Music'}
+                </h2>
+              </div>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                {language === 'tr'
+                  ? 'Doğrudan ses akışı — ekran kilitlendiğinde veya başka uygulamaya geçtiğinizde kesintisiz çalar.'
+                  : 'Direct audio streams — plays continuously with screen locked or in other apps.'}
+              </p>
+            </div>
+          </div>
+          <TrackGridSection
+            title=""
+            tracks={streamTracks.slice(0, 5)}
+            favoriteIds={favoriteIds}
+            onPlayTrack={onPlayTrack}
+            onToggleFavorite={onToggleFavorite}
+            onOpenPlaylistPicker={onOpenPlaylistPicker}
+          />
+        </section>
+      )}
+
+      {/* Live Radio Stations (Background & Lock-Screen Ready) */}
+      {radioStations.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center gap-2">
+            <Radio className="w-4 h-4 text-blue-500 shrink-0" />
+            <h2 className="font-display text-xl font-semibold text-zinc-950 dark:text-white tracking-tight">
+              {language === 'tr' ? 'Canlı Radyo · Arka Plan Destekli' : 'Live Radio · Background Ready'}
+            </h2>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {radioStations.slice(0, 8).map((station) => (
+              <button
+                key={station.id}
+                type="button"
+                onClick={() => onPlayTrack(station, radioStations)}
+                className="group p-3.5 rounded-2xl bg-white dark:bg-[#121216] border border-zinc-200 dark:border-zinc-800/80 hover:border-blue-500/50 flex items-center gap-3 text-left transition-colors"
+              >
+                <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0">
+                  <TrackArtwork src={station.thumbnail} alt={station.title} size="sm" className="w-full h-full" />
+                  <span className="absolute inset-0 bg-black/0 group-hover:bg-black/45 transition-colors flex items-center justify-center">
+                    <Play className="w-4 h-4 text-white fill-current opacity-0 group-hover:opacity-100 transition-opacity" />
+                  </span>
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-semibold text-zinc-950 dark:text-white truncate group-hover:text-blue-600 dark:group-hover:text-blue-400 transition-colors">
+                    {station.title}
+                  </div>
+                  <div className="text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5">
+                    {station.artist} · CANLI
+                  </div>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Recently Played */}
       {recent.length > 0 && (
@@ -391,9 +461,11 @@ function TrackGridSection({
 }: TrackGridSectionProps) {
   return (
     <section className="space-y-4">
-      <h2 className="font-display text-xl md:text-2xl font-semibold text-zinc-950 dark:text-white tracking-tight">
-        {title}
-      </h2>
+      {title && (
+        <h2 className="font-display text-xl md:text-2xl font-semibold text-zinc-950 dark:text-white tracking-tight">
+          {title}
+        </h2>
+      )}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-5">
         {tracks.map((track) => {
           const isFav = favoriteIds.has(track.id);

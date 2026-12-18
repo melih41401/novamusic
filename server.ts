@@ -317,6 +317,189 @@ async function startServer() {
     }
   });
 
+  // Helper: format seconds to m:ss or h:mm:ss
+  const formatSecondsLabel = (totalSec: number): string => {
+    if (!Number.isFinite(totalSec) || totalSec <= 0) return '0:00';
+    const secs = Math.floor(totalSec);
+    const h = Math.floor(secs / 3600);
+    const m = Math.floor((secs % 3600) / 60);
+    const s = secs % 60;
+    return h > 0
+      ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
+      : `${m}:${String(s).padStart(2, '0')}`;
+  };
+
+  interface AudiusTrackRaw {
+    id?: string;
+    title?: string;
+    genre?: string;
+    duration?: number;
+    artwork?: {'480x480'?: string; '150x150'?: string; '1000x1000'?: string};
+    user?: {name?: string; handle?: string};
+  }
+
+  interface RadioStationRaw {
+    stationuuid?: string;
+    name?: string;
+    url_resolved?: string;
+    favicon?: string;
+    tags?: string;
+    country?: string;
+    codec?: string;
+    bitrate?: number;
+  }
+
+  const AUDIUS_ID_REGEX = /^[A-Za-z0-9_-]{3,40}$/;
+
+  const mapAudiusTrack = (item: AudiusTrackRaw) => {
+    const id = typeof item.id === 'string' && AUDIUS_ID_REGEX.test(item.id) ? item.id : '';
+    if (!id) return null;
+    const durSec = typeof item.duration === 'number' && item.duration > 0 ? Math.round(item.duration) : 0;
+    const artwork =
+      item.artwork?.['480x480'] || item.artwork?.['1000x1000'] || item.artwork?.['150x150'] || '';
+    const safeThumb = typeof artwork === 'string' && artwork.startsWith('https://') ? artwork : '';
+    return {
+      id: `aud_${id}`,
+      title: String(item.title || 'Bilinmeyen Parça').slice(0, 140),
+      artist: String(item.user?.name || item.user?.handle || 'Audius Sanatçısı').slice(0, 100),
+      thumbnail: safeThumb,
+      duration: formatSecondsLabel(durSec),
+      durationSec: durSec,
+      contentType: 'Arka Plan Ses Akışı',
+      category: String(item.genre || 'Müzik').slice(0, 40),
+      source: 'stream' as const,
+      streamProvider: 'audius' as const,
+      isLiveStream: false,
+      streamUrl: `https://api.audius.co/v1/tracks/${encodeURIComponent(id)}/stream?app_name=NOVAMUSIC`,
+    };
+  };
+
+  const mapRadioStation = (st: RadioStationRaw) => {
+    const uuid = typeof st.stationuuid === 'string' ? st.stationuuid.replace(/[^A-Za-z0-9_-]/g, '') : '';
+    const url = typeof st.url_resolved === 'string' ? st.url_resolved.trim() : '';
+    if (!uuid || !url.startsWith('https://')) return null;
+    const lowerUrl = url.toLowerCase();
+    // Avoid HLS/playlist wrappers so HTML5 <audio> plays directly on Android Chrome & Safari
+    if (lowerUrl.includes('.m3u8') || lowerUrl.endsWith('.pls') || lowerUrl.endsWith('.m3u')) {
+      return null;
+    }
+    const safeFavicon =
+      typeof st.favicon === 'string' && st.favicon.startsWith('https://') ? st.favicon : '';
+    const tags = String(st.tags || '')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 2)
+      .join(' · ');
+    return {
+      id: `rad_${uuid.slice(0, 24)}`,
+      title: String(st.name || 'Canlı Radyo').trim().slice(0, 100),
+      artist: tags || String(st.country || 'Canlı Radyo'),
+      thumbnail: safeFavicon,
+      duration: 'CANLI',
+      durationSec: 0,
+      contentType: `Canlı Radyo · ${st.codec || 'MP3'}`,
+      category: 'Radyo',
+      source: 'stream' as const,
+      streamProvider: 'radio' as const,
+      isLiveStream: true,
+      streamUrl: url,
+    };
+  };
+
+  // Legal Direct-Audio Background Streams: Audius Trending + Turkish HTTPS MP3 Live Radio
+  app.get('/api/stream/trending', async (_req, res) => {
+    try {
+      const [audiusResp, radioResp] = await Promise.allSettled([
+        fetch('https://api.audius.co/v1/tracks/trending?limit=12&app_name=NOVAMUSIC', {
+          signal: AbortSignal.timeout(7000),
+        }),
+        fetch(
+          'https://de1.api.radio-browser.info/json/stations/search?countrycode=TR&codec=MP3&is_https=true&hidebroken=true&order=clickcount&reverse=true&limit=16',
+          {
+            headers: {'User-Agent': 'NovaMusic/1.0'},
+            signal: AbortSignal.timeout(7000),
+          },
+        ),
+      ]);
+
+      let tracks: ReturnType<typeof mapAudiusTrack>[] = [];
+      if (audiusResp.status === 'fulfilled' && audiusResp.value.ok) {
+        const json = (await audiusResp.value.json()) as {data?: AudiusTrackRaw[]};
+        tracks = (json.data || []).map(mapAudiusTrack).filter(Boolean);
+      }
+
+      let stations: ReturnType<typeof mapRadioStation>[] = [];
+      if (radioResp.status === 'fulfilled' && radioResp.value.ok) {
+        const list = (await radioResp.value.json()) as RadioStationRaw[];
+        const seenNames = new Set<string>();
+        stations = (Array.isArray(list) ? list : [])
+          .map(mapRadioStation)
+          .filter((item): item is NonNullable<ReturnType<typeof mapRadioStation>> => {
+            if (!item) return false;
+            const norm = item.title.toLowerCase();
+            if (seenNames.has(norm)) return false;
+            seenNames.add(norm);
+            return true;
+          })
+          .slice(0, 8);
+      }
+
+      res.json({tracks, stations});
+    } catch {
+      res.json({tracks: [], stations: []});
+    }
+  });
+
+  // Search Legal Direct-Audio Background Streams (Audius tracks + Live HTTPS MP3 Radio)
+  app.get('/api/stream/search', async (req, res) => {
+    const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
+    if (!rawQuery) {
+      res.json({tracks: [], stations: []});
+      return;
+    }
+
+    try {
+      const audiusUrl = new URL('https://api.audius.co/v1/tracks/search');
+      audiusUrl.searchParams.set('query', rawQuery);
+      audiusUrl.searchParams.set('limit', '15');
+      audiusUrl.searchParams.set('app_name', 'NOVAMUSIC');
+
+      const radioUrl = new URL('https://de1.api.radio-browser.info/json/stations/search');
+      radioUrl.searchParams.set('name', rawQuery);
+      radioUrl.searchParams.set('codec', 'MP3');
+      radioUrl.searchParams.set('is_https', 'true');
+      radioUrl.searchParams.set('hidebroken', 'true');
+      radioUrl.searchParams.set('order', 'clickcount');
+      radioUrl.searchParams.set('reverse', 'true');
+      radioUrl.searchParams.set('limit', '8');
+
+      const [audiusResp, radioResp] = await Promise.allSettled([
+        fetch(audiusUrl.toString(), {signal: AbortSignal.timeout(7000)}),
+        fetch(radioUrl.toString(), {
+          headers: {'User-Agent': 'NovaMusic/1.0'},
+          signal: AbortSignal.timeout(7000),
+        }),
+      ]);
+
+      let tracks: ReturnType<typeof mapAudiusTrack>[] = [];
+      if (audiusResp.status === 'fulfilled' && audiusResp.value.ok) {
+        const json = (await audiusResp.value.json()) as {data?: AudiusTrackRaw[]};
+        tracks = (json.data || []).map(mapAudiusTrack).filter(Boolean);
+      }
+
+      let stations: ReturnType<typeof mapRadioStation>[] = [];
+      if (radioResp.status === 'fulfilled' && radioResp.value.ok) {
+        const list = (await radioResp.value.json()) as RadioStationRaw[];
+        stations = (Array.isArray(list) ? list : []).map(mapRadioStation).filter(Boolean).slice(0, 6);
+      }
+
+      res.json({tracks, stations});
+    } catch {
+      res.json({tracks: [], stations: []});
+    }
+  });
+
   // List native Android Studio project files
   app.get('/api/android-files', (_req, res) => {
     const files = walkAndroidProjectFiles(ANDROID_PROJECT_DIR, ANDROID_PROJECT_DIR);
